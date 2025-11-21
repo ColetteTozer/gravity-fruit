@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Gravity Fruit - Mobile</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        body {
+            background-color: #1a1a1a;
+            color: #eee;
+            font-family: 'Courier New', Courier, monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            touch-action: none;
+        }
+        canvas {
+            border: 2px solid #444;
+            background-color: #000;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            margin-top: 20px;
+            max-height: 60vh;
+            width: auto;
+        }
+        #hud-area {
+            width: 90%;
+            background: #333;
+            padding: 10px;
+            border-radius: 8px;
+            margin-top: 10px;
+            font-size: 14px;
+        }
+        .stat-row { display: flex; justify-content: space-between; }
+        .stat-val { color: #FFD700; font-weight: bold; }
+
+        /* MOBILE CONTROLS */
+        #mobile-controls {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            z-index: 100;
+        }
+        .btn {
+            width: 65px;
+            height: 65px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid #555;
+            border-radius: 50%;
+            color: gold;
+            font-size: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+        }
+        .btn:active { background: rgba(255, 215, 0, 0.3); }
+    </style>
+</head>
+<body>
+
+<div id="hud-area">
+    <div class="stat-row">
+        <span>SCORE: <span id="score" class="stat-val">0</span></span>
+        <span>LINES: <span id="lines" class="stat-val">0</span></span>
+    </div>
+    <div id="combo-msg" style="height: 20px; color: #FFD700; text-align:center;"></div>
+</div>
+
+<canvas id="gameCanvas" width="300" height="600"></canvas>
+
+<div id="mobile-controls">
+    <div class="btn" onclick="playerMove(-1)">⬅️</div>
+    <div class="btn" onclick="playerRotate()">↻</div>
+    <div class="btn" onclick="playerDrop()">⬇️</div>
+    <div class="btn" onclick="playerMove(1)">➡️</div>
+</div>
+
+<script>
+    /* GRAVITY FRUIT ENGINE v1.2 (Mobile Patch) */
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const linesEl = document.getElementById('lines');
+    const comboEl = document.getElementById('combo-msg');
+
+    const COLS = 10; const ROWS = 20; const BLOCK_SIZE = 30;
+    const COLORS = [null, '🍎', '🍊', '🍋', '🍇', '🍉', '🍒', '🍓'];
+    const STATE = { MENU: 0, PLAYING: 1, GAMEOVER: 2 };
+    let currentState = STATE.MENU;
+    let board = []; let score = 0; let totalLines = 0;
+    let currentPiece = null; let dropCounter = 0; let dropInterval = 1000; let lastTime = 0;
+
+    function initGame() {
+        board = []; for(let r=0; r<ROWS; r++) board[r] = Array(COLS).fill(0);
+        score = 0; totalLines = 0; scoreEl.innerText = "0"; linesEl.innerText = "0";
+        comboEl.innerText = ""; dropInterval = 1000;
+        spawnPiece(); currentState = STATE.PLAYING;
+    }
+
+    const SHAPES = [
+        [], [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]], [[2,0,0],[2,2,2],[0,0,0]],
+        [[0,0,3],[3,3,3],[0,0,0]], [[4,4],[4,4]], [[0,5,5],[5,5,0],[0,0,0]],
+        [[0,6,0],[6,6,6],[0,0,0]], [[7,7,0],[0,7,7],[0,0,0]]
+    ];
+
+    function spawnPiece() {
+        const id = Math.floor(Math.random() * 7) + 1;
+        const shape = SHAPES[id];
+        currentPiece = { matrix: shape, id: id, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0 };
+        if (collide(board, currentPiece)) currentState = STATE.GAMEOVER;
+    }
+
+    function rotate(matrix) { return matrix[0].map((val, index) => matrix.map(row => row[index]).reverse()); }
+
+    function collide(arena, player) {
+        const [m, o] = [player.matrix, player];
+        for (let y = 0; y < m.length; ++y) {
+            for (let x = 0; x < m[y].length; ++x) {
+                if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+            }
+        }
+        return false;
+    }
+
+    function merge(arena, player) {
+        player.matrix.forEach((row, y) => {
+            row.forEach((value, x) => { if (value !== 0) arena[y + player.y][x + player.x] = player.id; });
+        });
+    }
+
+    function arenaSweep() {
+        let rowCount = 0; let comboMultiplier = 1; let clearedAny = false;
+        outer: for (let y = ROWS - 1; y > 0; --y) {
+            for (let x = 0; x < COLS; ++x) { if (board[y][x] === 0) continue outer; }
+            const row = board.splice(y, 1)[0].fill(0); board.unshift(row);
+            ++y; rowCount++; score += 100 * comboMultiplier; clearedAny = true;
+        }
+        if (clearedAny) {
+            applyGravity(); comboMultiplier++;
+            if(comboMultiplier > 1) comboEl.innerText = "COMBO!";
+            setTimeout(() => comboEl.innerText = "", 1500);
+        }
+        totalLines += rowCount; linesEl.innerText = totalLines; scoreEl.innerText = score;
+        dropInterval = Math.max(100, 1000 - (totalLines * 10));
+    }
+
+    function applyGravity() {
+        let moved = false;
+        do { moved = false;
+            for (let y = ROWS - 2; y >= 0; y--) {
+                for (let x = 0; x < COLS; x++) {
+                    if (board[y][x] !== 0 && board[y+1][x] === 0) {
+                        board[y+1][x] = board[y][x]; board[y][x] = 0; moved = true;
+                    }
+                }
+            }
+        } while (moved);
+    }
+
+    function draw() {
+        ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        if (currentState === STATE.PLAYING || currentState === STATE.GAMEOVER) {
+            drawMatrix(board, {x: 0, y: 0});
+            if (currentState === STATE.PLAYING) drawMatrix(currentPiece.matrix, {x: currentPiece.x, y: currentPiece.y});
+        }
+        if (currentState === STATE.MENU) drawOverlay("GRAVITY FRUIT", "TAP TO START", "#FFD700");
+        else if (currentState === STATE.GAMEOVER) drawOverlay("GAME OVER", "Score: " + score, "#ff4444");
+    }
+
+    function drawOverlay(title, subtitle, color) {
+        ctx.fillStyle = "rgba(0,0,0,0.8)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = color; ctx.font = "bold 30px monospace"; ctx.textAlign = "center";
+        ctx.fillText(title, canvas.width/2, canvas.height/2 - 20);
+        ctx.fillStyle = "#fff"; ctx.font = "20px monospace";
+        ctx.fillText(subtitle, canvas.width/2, canvas.height/2 + 30);
+    }
+
+    function drawMatrix(matrix, offset) {
+        ctx.font = '24px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        matrix.forEach((row, y) => {
+            row.forEach((value, x) => {
+                if (value !== 0) {
+                    ctx.fillText(COLORS[value], (x + offset.x) * BLOCK_SIZE + 15, (y + offset.y) * BLOCK_SIZE + 17);
+                }
+            });
+        });
+    }
+
+    function update(time = 0) {
+        const deltaTime = time - lastTime; lastTime = time;
+        if (currentState === STATE.PLAYING) {
+            dropCounter += deltaTime; if (dropCounter > dropInterval) playerDrop();
+        }
+        draw(); requestAnimationFrame(update);
+    }
+
+    function playerDrop() {
+        currentPiece.y++;
+        if (collide(board, currentPiece)) { currentPiece.y--; merge(board, currentPiece); arenaSweep(); spawnPiece(); }
+        dropCounter = 0;
+    }
+
+    function playerMove(dir) {
+        currentPiece.x += dir; if (collide(board, currentPiece)) currentPiece.x -= dir;
+    }
+
+    function playerRotate() {
+        const pos = currentPiece.x; let offset = 1;
+        const matrix = currentPiece.matrix; currentPiece.matrix = rotate(matrix);
+        while (collide(board, currentPiece)) {
+            currentPiece.x += offset; offset = -(offset + (offset > 0 ? 1 : -1));
+            if (offset > matrix[0].length) {
+                rotate(currentPiece.matrix); rotate(currentPiece.matrix); rotate(currentPiece.matrix);
+                currentPiece.x = pos; return;
+            }
+        }
+    }
+
+    // Click/Touch to Start
+    canvas.addEventListener('mousedown', () => { if (currentState !== STATE.PLAYING) initGame(); });
+    canvas.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        if (currentState !== STATE.PLAYING) initGame();
+    });
+
+    requestAnimationFrame(update);
+</script>
+</body>
+</html>
